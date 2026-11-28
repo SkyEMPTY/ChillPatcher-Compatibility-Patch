@@ -1,0 +1,33 @@
+# Build outputs
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+*.zip
+
+# Game / mod binaries and assets
+payload/
+payload_clean/
+backup/
+ui_orig/
+ChillPatcher.dll*
+ChillPatcher.Module.*
+*.log
+
+# Local test data / personal files
+testtarget/
+screenshots/
+*.png
+*.jpg
+*.db
+cookie*
+*.bak
+*.bak_*
+*.orig*
+*.old*
+
+# IDE
+.vs/
+.idea/
+*.user
