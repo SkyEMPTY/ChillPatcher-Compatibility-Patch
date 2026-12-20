@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -141,10 +141,9 @@ public class Installer
         BackupFile(target, @"BepInEx\config\com.chillpatcher.plugin.cfg", backup);
 
         string oldWinhttp = Path.Combine(target, "winhttp.dll");
-        if (File.Exists(oldWinhttp))
-        {
-            try { File.Move(oldWinhttp, Path.Combine(target, "winhttp.dll.off")); } catch { }
-        }
+        if (File.Exists(oldWinhttp)) { try { File.Delete(oldWinhttp); } catch { } }
+        string oldOff = Path.Combine(target, "winhttp.dll.off");
+        if (File.Exists(oldOff)) { try { File.Delete(oldOff); } catch { } }
 
         string cfgPath = Path.Combine(target, @"BepInEx\config\com.chillpatcher.plugin.cfg");
         byte[] cfgOriginal = File.Exists(cfgPath) ? File.ReadAllBytes(cfgPath) : null;
@@ -223,27 +222,17 @@ public class Installer
 
         string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         string bak = root + "_backup_" + stamp;
-        Directory.CreateDirectory(bak);
-        int moved = 0;
-
-        string cookie = Path.Combine(root, "cookie");
-        if (File.Exists(cookie))
+        try
         {
-            if (log != null) log("清除登录 cookie...");
-            File.Move(cookie, Path.Combine(bak, "cookie"));
-            moved++;
+            Directory.Move(root, bak);
+            Directory.CreateDirectory(root);
         }
-        string db = Path.Combine(root, "db");
-        if (Directory.Exists(db))
+        catch (Exception e)
         {
-            if (log != null) log("清除登录数据库...");
-            Directory.Move(db, Path.Combine(bak, "db"));
-            moved++;
+            throw new Exception("清除失败，可能还有文件被占用。请完全退出游戏后重试。\r\n" + e.Message);
         }
 
-        string msg = moved > 0
-            ? "网易云登录缓存已清除（备份在 " + bak + "）。\r\n重启游戏后会重新出现扫码登录。"
-            : "没有找到需要清除的登录缓存。";
+        string msg = "网易云登录目录已整体移动到：\r\n" + bak + "\r\n\r\n原来的 cookie、数据库、备份文件都一起移走了；重启游戏会重新出现扫码登录。";
         if (log != null) log(msg);
         return msg;
     }
@@ -609,4 +598,5 @@ public class DiagForm : Form
         Controls.Add(close);
     }
 }
+
 
