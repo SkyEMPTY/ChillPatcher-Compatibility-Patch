@@ -27,9 +27,50 @@ namespace ChillPatcher.NeteaseFix
         private static int _tagFixCount;
         private const int ChunkSize = 800;
         private static ConfigEntry<string> _sortOrder;
+        private static ConfigEntry<bool> _autoImportPlaylists;
         private static object _loginModule;
         private static readonly HashSet<long> _registeredPlaylistIds = new HashSet<long>();
         private const string UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+        private static bool IsNetEaseCookieInvalid(string cookiePath)
+        {
+            try
+            {
+                if (!File.Exists(cookiePath)) return true;
+                if (new FileInfo(cookiePath).Length < 3000) return true;
+                string musicu = null;
+                foreach (var line in File.ReadAllLines(cookiePath))
+                {
+                    var parts = line.Split('\t');
+                    if (parts.Length >= 7 && parts[5] == "MUSIC_U") { musicu = parts[6]; break; }
+                }
+                if (string.IsNullOrEmpty(musicu)) return true;
+                var req = (HttpWebRequest)WebRequest.Create("https://music.163.com/api/nuser/account/get?os=pc");
+                req.Method = "GET";
+                req.UserAgent = UA;
+                req.Referer = "https://music.163.com/";
+                req.Timeout = 8000;
+                req.CookieContainer = new CookieContainer();
+                req.CookieContainer.Add(new Uri("https://music.163.com"), new Cookie("MUSIC_U", musicu));
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    var jo = JObject.Parse(sr.ReadToEnd());
+                    var acc = jo["account"];
+                    if (acc == null || acc.Type == JTokenType.Null)
+                    {
+                        Log.LogWarning("[NeteaseFix] 网易云 Cookie 已失效（account=null）");
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch (Exception e)
+            {
+                Log.LogDebug("[NeteaseFix] cookie check failed: " + e.Message);
+                return false;
+            }
+        }
 
         private void Awake()
         {
@@ -39,7 +80,7 @@ namespace ChillPatcher.NeteaseFix
             {
                 var ndir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "go-musicfox");
                 var ncookie = Path.Combine(ndir, "cookie");
-                if (!File.Exists(ncookie) || new FileInfo(ncookie).Length < 3000)
+                if (IsNetEaseCookieInvalid(ncookie))
                 {
                     var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                     if (File.Exists(ncookie)) File.Move(ncookie, ncookie + ".guest_" + stamp);
@@ -72,6 +113,7 @@ namespace ChillPatcher.NeteaseFix
             try
             {
                 _sortOrder = Config.Bind("Sort", "NeteaseSort", "manual", "manual / title / album / artist");
+                _autoImportPlaylists = Config.Bind("Netease", "AutoImportAllPlaylists", false, "true = 登录后自动导入全部个人歌单（请求量大，容易触发网易云风控）");
                 _harmony = new Harmony("com.chillpatcher.neteasefix.queue");
                 AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
                 TryPatchFacilitySetup();
@@ -302,6 +344,11 @@ namespace ChillPatcher.NeteaseFix
         {
             try
             {
+                if (_autoImportPlaylists == null || !_autoImportPlaylists.Value)
+                {
+                    Log.LogInfo("[NeteaseFix] AutoImportAllPlaylists=false, skipped late playlist import");
+                    return;
+                }
                 var mt = module.GetType();
                 var um = mt.GetMethod("GetUserPlaylists", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 var reg = mt.GetMethod("RegisterCustomPlaylistAsync", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -1134,7 +1181,7 @@ namespace ChillPatcher.NeteaseFix
                                 n++;
                                 var pt = p.GetType();
                                 Log.LogInfo("[NeteaseFix] user playlist " + pt.GetProperty("Id").GetValue(p, null) + " | " + pt.GetProperty("Name").GetValue(p, null) + " | songs=" + pt.GetProperty("SongCount").GetValue(p, null));
-                                try { long pid = Convert.ToInt64(pt.GetProperty("Id").GetValue(p, null)); if (_registeredPlaylistIds.Add(pid) && reg != null) reg.Invoke(self, new object[] { p }); } catch (Exception pe) { Log.LogWarning("[NeteaseFix] register playlist failed: " + pe.Message); }
+                                try { long pid = Convert.ToInt64(pt.GetProperty("Id").GetValue(p, null)); if (_autoImportPlaylists != null && _autoImportPlaylists.Value && _registeredPlaylistIds.Add(pid) && reg != null) reg.Invoke(self, new object[] { p }); } catch (Exception pe) { Log.LogWarning("[NeteaseFix] register playlist failed: " + pe.Message); }
                             }
                             Log.LogInfo("[NeteaseFix] user playlists count=" + n);
                         }
@@ -1513,8 +1560,21 @@ namespace ChillPatcher.NeteaseFix
             catch (Exception e) { Log.LogWarning("[NeteaseFix] sort songs failed: " + e.Message); }
         }
 
+        private static DateTime _lastNetEaseApiCall = DateTime.MinValue;
+        private static void ThrottleNetEase(int minIntervalMs)
+        {
+            try
+            {
+                var wait = minIntervalMs - (int)(DateTime.UtcNow - _lastNetEaseApiCall).TotalMilliseconds;
+                if (wait > 0) Thread.Sleep(wait);
+                _lastNetEaseApiCall = DateTime.UtcNow;
+            }
+            catch { }
+        }
+
         private static JObject HttpGet(string url)
         {
+            ThrottleNetEase(350);
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
             req.Referer = "https://music.163.com/";
@@ -1527,6 +1587,7 @@ namespace ChillPatcher.NeteaseFix
 
         private static JObject HttpPost(string url, string body)
         {
+            ThrottleNetEase(350);
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "POST";
             req.ContentType = "application/x-www-form-urlencoded";
@@ -1604,11 +1665,6 @@ namespace ChillPatcher.NeteaseFix
         }
     }
 }
-
-
-
-
-
 
 
 
